@@ -157,13 +157,14 @@ Code: [03_curate.sql](../sql/03_curate.sql)
 
 ## Field trace
 
-| Step                                              | Value                                                                                                                                                                                            |
-|---------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Source field                                      | `average_covered_charges` and `total_discharges` in `bigquery-public-data.cms_medicare.inpatient_charges_2011` through `_2015`                                                                   |
-| Raw field                                         | The same names in `inpatient_charges_YYYY_snapshot`, which was copied unchanged.                                                                                                                 |
-| Curated expression or rule                        | `total_discharges * average_covered_charges AS total_covered_charges` ([03_curate.sql](../sql/03_curate.sql), `incoming_charges`), loaded into `inpatient_charges_fact.total_covered_charges`    |
-| Observed value or count                           | 2011: Raw sum of discharges × average charges = 245,977,915,109; fact `SUM(total_covered_charges)` = 245,977,915,109 (difference 0). Same result for 2012 to 2015 (Section 3, Check 2).          |
-| Planned audience measure (planned, not yet built) | Serving view `inpatient_charges_totals_and_ratios`: `SUM(total_covered_charges) / SUM(total_medicare_payments)`, hospital against state, for a chosen DRG code and year(s). Will be built in P3. |
+| Step                                                                             | Value                                                                                                                                                                                                                           |
+|----------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Source field                                                                     | `average_covered_charges` and `total_discharges` in `bigquery-public-data.cms_medicare.inpatient_charges_2011` through `_2015`                                                                                                  |
+| Raw field                                                                        | The same names in `inpatient_charges_YYYY_snapshot`, which was copied unchanged.                                                                                                                                                |
+| Curated expression or rule                                                       | `total_discharges * average_covered_charges AS total_covered_charges` ([03_curate.sql](../sql/03_curate.sql), `incoming_charges`), loaded into `inpatient_charges_fact.total_covered_charges`                                   |
+| Observed value or count                                                          | 2011: Raw sum of discharges × average charges = 245,977,915,109; fact `SUM(total_covered_charges)` = 245,977,915,109 (difference 0). Same result for 2012 to 2015 (Section 3, Check 2).                                         |
+| ~~Planned audience measure (planned, not yet built)~~ P2 plan (superseded below) | Serving view `inpatient_charges_totals_and_ratios`: `SUM(total_covered_charges) / SUM(total_medicare_payments)`, hospital against state, for a chosen DRG code and year(s). Will be built in P3.                                |
+| Serving column (built in P3)                                                     | `ratio_vs_peers` in `inpatient_charges_totals_and_ratios` = `charge_to_payment_ratio` ÷ `peer_ratio`, where both are ratios of sums of `total_covered_charges` and `total_medicare_payments`. Checked against Raw in Section 6. |
 
 # 3. Run and interpret two acceptance checks
 
@@ -248,6 +249,7 @@ Run in the listed order. Each step reads the objects created by the step before.
 | 1. Create the dataset and Raw snapshots, then verify them | [02_ingest.sql](../sql/02_ingest.sql): sections 1 and 2 (2a–2f) | Read access to `bigquery-public-data.cms_medicare`; project `seis732-508701`; location US              | Creates dataset `seis732_project` if it doesn't exist. Creates or replaces the six `_snapshot` tables with new `load_date` values.                                                                                                       | Verification results (2a–2f): source `last_modified` and row counts, and the `load_date` window. |
 | 2. Build staging and Curated                              | [03_curate.sql](../sql/03_curate.sql): run as one script        | The six Raw snapshot tables                                                                            | Replaces `union_charges_stg`, `hospital_stg`, `rejected_rows`, `hospital_dim`, `drg_dim`, and `inpatient_charges_fact`, then loads them in order. Everything overwrites, so a rerun gives the same result when using the same Raw input. | The row counts per object (staging, rejects, dimensions, fact).                                  |
 | 3. Run the acceptance checks                              | [04_acceptance.sql](../sql/04_acceptance.sql)                   | The Curated objects from step 2, the Raw snapshots, and read access to the public source (for Check 1) | These are read-only and change no objects.                                                                                                                                                                                               | The results of each check (recorded in Section 3)                                                |
+| 4. Create Serving                                         | [05_serving.sql](../sql/05_serving.sql): section 1| The Curated objects from step 2.| Creates or replaces the `inpatient_charges_totals_and_ratios` Serving view.| Build check results from [05_serving.sql](../sql/05_serving.sql): section 2|
 
 - The `03_curate.sql` code is designed to run as a single script because it uses temporary tables and a loop over the years (2011 to 2015, in order).
 - Before rerunning, copy the Curated tables if the earlier result is needed for comparison.
@@ -310,3 +312,157 @@ Run in the listed order. Each step reads the objects created by the step before.
   - It suggested a numeric tolerance for the totals comparison. I used exact equality, and the observed differences were 0.
   - It suggested a shorter positive key range for the hashed keys. I kept the full hash since it was much simpler to
     implement, and the cosmetic change wasn’t needed.
+
+# 5. Serving output
+
+Code: [05_serving.sql](../sql/05_serving.sql)
+
+## Who uses it and what it answers
+
+- Who uses this (audience):
+  - Serving will be used by employer benefits analysts, who need to compare the differing hospital charges
+    for the same type of inpatient services and how those charges compared to what Medicare paid.
+- Main question that Serving answers:
+  - Within a given state, which hospitals have historically charged much more or less than others in that state for
+    the same type of stay?
+  - The Serving view answers this question by providing the `ratio_vs_peers` metric for every hospital, DRG code,
+    and year with at least one peer. This metric allows us to see how any hospital compares to its peers within the
+    same state. 
+- Object: `inpatient_charges_totals_and_ratios`, a regular view
+  - For Serving, I decided to use a regular view. My reasoning was that since my data is static, and the query
+    performance is very reasonable (a few seconds), there was little value in creating a materialized view that
+    would create an extra refresh step. The regular view will always immediately reflect Curated, so any data
+    restatement would not require extra steps to make the new data visible.
+
+## What one Serving row represents
+
+- One row represents: one year × hospital × DRG code
+  - i.e. One type of stay in one hospital in one year, compared to other hospitals in the same state 
+- Serving has the same grain as `inpatient_charges_fact`, so the row count matches at 878,944.
+- Never-billed hospitals do not appear, because the view starts from the fact.
+- Grain choice: single-year rows
+  - Analysts combine years by summing the hospital totals, not the ratios.
+  - I considered one row per hospital × DRG with a set of columns for each year, but did not build it because it would
+    create repeated columns, hard-code the five years, and force one label on DRG codes whose label changed.
+  - Instead, I added `years_billed` and `years_above_peers` to give the same consistency signal on the single-year rows.
+
+## Columns
+
+The view returns 25 columns, in the order listed below. The state benchmark is computed over the same
+`state`, `drg_code`, and `year`; the history columns over the same `provider_id_std` and `drg_code`.
+
+| Group                      | Column                    | Meaning                                                                               | Curated field or rule definition                                                    |
+|----------------------------|---------------------------|---------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
+| Identifiers and attributes | `year`                    | Data year (2011–2015)                                                                 | `inpatient_charges_fact.year`                                                       |
+|                            | `provider_id_std`         | Six-character CMS hospital ID                                                         | `hospital_dim.provider_id_std` (via `hospital_key` lookup)                          |
+|                            | `hospital_name`           | Hospital name                                                                         | `hospital_dim.hospital_name`                                                        |
+|                            | `city`                    | Hospital city                                                                         | `hospital_dim.city`                                                                 |
+|                            | `state`                   | Hospital state                                                                        | `hospital_dim.state`                                                                |
+|                            | `hospital_type`           | Hospital type; `Unknown` for inferred hospitals                                       | `hospital_dim.hospital_type`                                                        |
+|                            | `hospital_ownership`      | Hospital ownership; `Unknown` for inferred hospitals                                  | `hospital_dim.hospital_ownership`                                                   |
+|                            | `lookup_source`           | Source used to load the hospital details, either `lookup` or `charges` (inferred)     | `hospital_dim.lookup_source`                                                        |
+|                            | `drg_code`                | Type of stay (3-digit DRG code)                                                       | `drg_dim.drg_code` (via `drg_id` lookup)                                            |
+|                            | `drg_label`               | DRG label in effect that year                                                         | `drg_dim.drg_label` (associated with DRG version)                                   |
+| Hospital measures          | `total_discharges`        | Total number of stays                                                                 | `fact.total_discharges`                                                             |
+|                            | `average_covered_charges` | Average billed per stay, in dollars                                                   | `fact.average_covered_charges`                                                      |
+|                            | `total_covered_charges`   | Total billed                                                                          | `fact.total_covered_charges` (discharges × average)                                 |
+|                            | `total_medicare_payments` | Total Medicare paid                                                                   | `fact.total_medicare_payments` (discharges × average)                               |
+|                            | `charge_to_payment_ratio` | Dollars billed per dollar Medicare paid                                               | `SAFE_DIVIDE(total_covered_charges, total_medicare_payments)`                       |
+| State benchmark            | `hospitals_in_state`      | Hospitals billing this DRG in this state and year                                     | `COUNT(*)` over the state window                                                    |
+|                            | `state_covered_charges`   | State total billed (repeats on each row; don't SUM across rows)                       | `SUM(total_covered_charges)` over the state window                                  |
+|                            | `state_medicare_payments` | State total paid (repeats on each row; don't SUM across rows)                         | `SUM(total_medicare_payments)` over the state window                                |
+|                            | `hospital_payment_share`  | Hospital's share of state payments; how much it pulls the `state_ratio` toward itself | `SAFE_DIVIDE(total_medicare_payments, state_medicare_payments)`                     |
+|                            | `state_ratio`             | Ratio of sums for all hospitals in the state, including this one                      | `SAFE_DIVIDE(state_covered_charges, state_medicare_payments)`                       |
+|                            | `peer_ratio`              | Ratio of sums for the other hospitals only; NULL when there are none                  | `SAFE_DIVIDE(state charges − hospital charges, state payments − hospital payments)` |
+| Comparisons                | `ratio_vs_state`          | Hospital ratio ÷ state ratio (some extra context)                                     | `SAFE_DIVIDE(charge_to_payment_ratio, state_ratio)`                                 |
+|                            | `ratio_vs_peers`          | **Main comparison:** Hospital ratio ÷ peer ratio; 1.5 = 50% above the other hospitals | `SAFE_DIVIDE(charge_to_payment_ratio, peer_ratio)`                                  |
+| History                    | `years_billed`            | Years (out of 5) this hospital billed this DRG                                        | `COUNT(*)` over `provider_id_std, drg_code`                                         |
+|                            | `years_above_peers`       | Of those years, how many had `ratio_vs_peers > 1` (NULL or 1.0 counts as not above)   | `COUNTIF(ratio_vs_peers > 1)` over `provider_id_std, drg_code`                      |
+
+## Rules built into the view
+
+- Benchmark: `ratio_vs_peers` is the main comparison; `ratio_vs_state` is kept for context (evidence in Advanced C3 section).
+- No peers found:
+  - 7,783 rows (0.9%) have only one hospital for that year, state, and DRG.
+  - For these cases the `peer_ratio` and `ratio_vs_peers` are set to `NULL`, since there is nothing to compare.
+- `years_above_peers` counts years with `ratio_vs_peers > 1`; NULL and exactly 1.0 count as not above.
+- State comes from `hospital_dim`. I compared that value against the state included on the charges tables for every
+  valid row and found 0 mismatches: ([06_serving_check.sql](../sql/06_serving_check.sql): section 2).
+- Usage note: The state totals repeat on every row, so don't SUM them across rows.
+- Inferred hospitals are included; to filter those use the `lookup_source` field. For those inferred hospitals note that
+  the type and ownership fields are set to `Unknown` since we don't have a source in those cases.
+- I decided against creating a pre-calculated "much higher" flag, to leave that threshold to be the analyst's choice.
+
+## Build checks
+
+| Check                                                      | Expected     | Observed     | Conclusion                                                                      |
+|------------------------------------------------------------|--------------|--------------|---------------------------------------------------------------------------------|
+| Rows vs distinct grain                                     | 878,944 both | 878,944 both | Grain is intact and no rows lost.                                               |
+| NULL `charge_to_payment_ratio`                             | 0            | 0            | Confirm that no payment <= 0 slipped through earlier check.                     |
+| `hospitals_in_state = 1` vs NULL `peer_ratio`              | Same rows    | Same rows    | The `peer_ratio` is correctly `NULL` for all single hospital states (no peers). |
+| Share / state / peer identity                              | 0 failures   | 0 failures   | The share, the state ratio, and the peer ratio all agree with each other.       |
+| Shares sum to 1 per group                                  | 0 failures   | 0 failures   | Sum of all hospital shares correctly add to 1.0 (full and accurate coverage).   |
+| `years_billed` range, `years_above_peers` ≤ `years_billed` | 0 both       | 0 both       | All `years_billed` and `years_above_peers` have rational values.                |
+| NULL `state`                                               | 0            | 0            | State is populated for all rows.                                                |
+
+- Date last run: `2026-12-01`
+- The checks above confirm the view functions as intended. The independent checks against the upstream data are covered
+  in the next section.
+
+## Sample row
+
+| year | provider_id_std | hospital_name                                     | city        | state | hospital_type        | hospital_ownership             | lookup_source | drg_code |  drg_label                  | total_discharges | average_covered_charges | total_covered_charges | total_medicare_payments | charge_to_payment_ratio | hospitals_in_state | state_covered_charges | state_medicare_payments | hospital_payment_share | state_ratio        | peer_ratio         | ratio_vs_state      | ratio_vs_peers     | years_billed | years_above_peers |
+|------|-----------------|---------------------------------------------------|-------------|-------|----------------------|--------------------------------|---------------|----------|----------------------------|------------------|-------------------------|-----------------------|-------------------------|-------------------------|--------------------|-----------------------|-------------------------|------------------------|--------------------|--------------------|---------------------|--------------------|--------------|-------------------|
+| 2011 | 240080          | UNIVERSITY OF MINNESOTA  MEDICAL CENTER, FAIRVIEW | MINNEAPOLIS | MN    | Acute Care Hospitals | Voluntary non-profit - Private | lookup        | 292      | HEART FAILURE & SHOCK W CC | 57               | 26583.0                 | 1515231.0             | 513855.0                | 2.9487520798668885      | 47                 | 55781391.0            | 18077784.0              | 0.028424667536684805   | 3.0856321217246538 | 3.0896367208043256 | 0.95563954598020617 | 0.9544009041617163 | 5            | 4                 |
+
+# 6. Check one number
+
+Code: [06_serving_check.sql](../sql/06_serving_check.sql), section 3
+
+## The number and why it matters
+
+- Number: `ratio_vs_peers` for University of Minnesota Medical Center (240080), DRG 292 (Heart failure & shock w CC), MN, 2011.
+- Why it matters:
+  - This is the main comparison column used by the analyst to answer the primary question. 
+  - Since it depends on both the hospital's own totals and the sums for the other hospitals in the state, it
+    demonstrates the whole benchmark.
+
+## Independent calculation
+
+- The check query uses only the Raw `inpatient_charges_2011_snapshot`, and does not rely on Curated or Serving.
+- It applies the same transformation logic used to build Curated: padding (`LPAD`), the DRG split (`SUBSTR`), the
+  totals (discharges × averages), and groups by the charge row's own `provider_state` (Valid as I demonstrated in Section
+  5 -> 0 mismatches with hospital_dim's state).
+- As another independent check, to get the peers I summed the other 46 hospitals' rows directly, rather than copying
+  the view's method of using the state total minus the specific hospital.
+
+| Value | Expected (Raw) | Observed (Serving) | Difference |
+|---|---|---|---|
+| Hospitals in state | 47 | 47 | 0 |
+| `peer_ratio` (direct sum of other hospitals) | 3.0896367208043256 | 3.0896367208043256 | 0 |
+| `peer_ratio` (state minus hospital) | 3.0896367208043256 | 3.0896367208043256 | 0 |
+| `ratio_vs_peers` | 0.9544009041617163 | 0.9544009041617163 | 0 |
+
+- Date run: `2026-12-02`
+
+## What the comparison checks
+
+- Checks:
+  - The Raw → Curated → Serving path for this number. This includes the padding, DRG split, totals, joins, state
+    grouping, and that the view's subtraction shortcut is the same as directly calculating other hospitals in the state.
+- Does not check:
+  - Whether charge-to-payment is the correct measure to use.
+  - The effect of the source's rounded averages (P2 limitation).
+  - Other State/DRG/Year values (the Section 5 build checks in 05_serving.sql cover all rows for internal consistency).
+- Result:
+  - No differences, so no corrections needed.
+
+## Explanation extended to Serving
+
+- `ratio_vs_peers` divides a hospital's Curated charge-to-payment ratio by the ratio of sums of all other Curated rows
+  with the same state, DRG code and year.
+- `ratio_vs_peers` (Serving) = `charge_to_payment_ratio` ÷ `peer_ratio`
+  - `charge_to_payment_ratio` = `fact.total_covered_charges` ÷ `fact.total_medicare_payments`
+  - `peer_ratio` = (state `SUM(total_covered_charges)` − hospital's) ÷ (state `SUM(total_medicare_payments)` − hospital's),
+    over the same `state` (from `hospital_dim`), `drg_code` (from `drg_dim`), and `year`
+  - `fact.total_covered_charges` = Raw `total_discharges` × `average_covered_charges` (traced from source in the Section 2 field trace)

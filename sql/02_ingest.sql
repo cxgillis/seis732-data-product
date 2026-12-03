@@ -3,30 +3,30 @@
 -- ----------------------------------------------------------------------------------------------------
 
 -- 1a. Set up Dataset
-CREATE SCHEMA IF NOT EXISTS seis732-508701.seis732_project OPTIONS(location='US');
+CREATE SCHEMA IF NOT EXISTS `seis732-508701.seis732_project` OPTIONS(location='US');
 
 -- 1b. Create Snapshot tables
-CREATE OR REPLACE TABLE seis732-508701.seis732_project.inpatient_charges_2011_snapshot AS
+CREATE OR REPLACE TABLE `seis732-508701.seis732_project.inpatient_charges_2011_snapshot` AS
 SELECT *, CURRENT_TIMESTAMP() AS load_date
   FROM bigquery-public-data.cms_medicare.inpatient_charges_2011;
 
-CREATE OR REPLACE TABLE seis732-508701.seis732_project.inpatient_charges_2012_snapshot AS
+CREATE OR REPLACE TABLE `seis732-508701.seis732_project.inpatient_charges_2012_snapshot` AS
 SELECT *, CURRENT_TIMESTAMP() AS load_date
   FROM bigquery-public-data.cms_medicare.inpatient_charges_2012;
 
-CREATE OR REPLACE TABLE seis732-508701.seis732_project.inpatient_charges_2013_snapshot AS
+CREATE OR REPLACE TABLE `seis732-508701.seis732_project.inpatient_charges_2013_snapshot` AS
 SELECT *, CURRENT_TIMESTAMP() AS load_date
   FROM bigquery-public-data.cms_medicare.inpatient_charges_2013;
 
-CREATE OR REPLACE TABLE seis732-508701.seis732_project.inpatient_charges_2014_snapshot AS
+CREATE OR REPLACE TABLE `seis732-508701.seis732_project.inpatient_charges_2014_snapshot` AS
 SELECT *, CURRENT_TIMESTAMP() AS load_date
   FROM bigquery-public-data.cms_medicare.inpatient_charges_2014;
 
-CREATE OR REPLACE TABLE seis732-508701.seis732_project.inpatient_charges_2015_snapshot AS
+CREATE OR REPLACE TABLE `seis732-508701.seis732_project.inpatient_charges_2015_snapshot` AS
 SELECT *, CURRENT_TIMESTAMP() AS load_date
   FROM bigquery-public-data.cms_medicare.inpatient_charges_2015;
 
-CREATE OR REPLACE TABLE seis732-508701.seis732_project.hospital_general_info_snapshot AS
+CREATE OR REPLACE TABLE `seis732-508701.seis732_project.hospital_general_info_snapshot` AS
 SELECT *, CURRENT_TIMESTAMP() AS load_date
   FROM bigquery-public-data.cms_medicare.hospital_general_info;
 
