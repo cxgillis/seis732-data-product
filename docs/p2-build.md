@@ -237,7 +237,8 @@ Code: [04_acceptance.sql](../sql/04_acceptance.sql)
     770 discharges per inferred hospital against about 2,090 for all hospitals).
   - The share also falls each year, from 4.1% of discharges in 2011 to 1.8% in 2015.
   - This is consistent with my P1 hypothesis that older hospitals are more likely to be missing from the master list.
-  - I didn't compare the charge-to-payment ratios of inferred and lookup hospitals, so I can’t say whether excluding them would change rankings.
+  - ~~I didn't compare the charge-to-payment ratios of inferred and lookup hospitals, so I can’t say whether excluding them would change rankings.~~
+    - Measured in P3, Section 8 C5
 - Chosen treatment:
   - I will keep the inferred rows.
   - The primary question (hospital against state) only needs name and state, which the charges provide.
@@ -251,13 +252,13 @@ Code: [04_acceptance.sql](../sql/04_acceptance.sql)
 
 Run in the listed order. Each step reads the objects created by the step before.
 
-| Step                                                      | Code                                                              | Must already exist                                                                                                                  | Effect                                                                                                                                                                                                                                   | Result to save before the next step                                                                              |
-|-----------------------------------------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
-| 1. Create the dataset and Raw snapshots, then verify them | [02_ingest.sql](../sql/02_ingest.sql): sections 1 and 2 (2a–2f)   | Read access to `bigquery-public-data.cms_medicare`; project `seis732-508701`; location US                                           | Creates dataset `seis732_project` if it doesn't exist. Creates or replaces the six `_snapshot` tables with new `load_date` values.                                                                                                       | Verification results (2a–2f): source `last_modified` and row counts, and the `load_date` window.                 |
-| 2. Build staging and Curated                              | [03_curate.sql](../sql/03_curate.sql): run as one script          | The six Raw snapshot tables                                                                                                         | Replaces `union_charges_stg`, `hospital_stg`, `rejected_rows`, `hospital_dim`, `drg_dim`, and `inpatient_charges_fact`, then loads them in order. Everything overwrites, so a rerun gives the same result when using the same Raw input. | The row counts per object (staging, rejects, dimensions, fact).                                                  |
-| 3. Run the acceptance checks                              | [04_acceptance.sql](../sql/04_acceptance.sql)                     | The Curated objects from step 2, the Raw snapshots, and read access to the public source (for Check 1)                              | These are read-only and change no objects.                                                                                                                                                                                               | The results of each check (recorded in Section 3)                                                                |
-| 4. Create Serving                                         | [05_serving.sql](../sql/05_serving.sql): section 1                | The Curated objects from step 2.                                                                                                    | Creates or replaces the `inpatient_charges_totals_and_ratios` Serving view.                                                                                                                                                              | Build check results from [05_serving.sql](../sql/05_serving.sql): section 2                                      |
-| 5. Run the Serving checks                                 | [06_serving_check.sql](../sql/06_serving_check.sql): sections 1-3 | The Serving view from step 4, `union_charges_stg` and `hospital_dim` (section 2), and `inpatient_charges_2011_snapshot` (section 3) | Read-only; changes no objects.                                                                                                                                                                                                           | Results of the C3 comparison (Section 8), the state mismatch count (Section 5), and the number check (Section 6) |
+| Step                                                      | Code                                                              | Must already exist                                                                                                                  | Effect                                                                                                                                                                                                                                   | Result to save before the next step                                                                                                             |
+|-----------------------------------------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| 1. Create the dataset and Raw snapshots, then verify them | [02_ingest.sql](../sql/02_ingest.sql): sections 1 and 2 (2a–2f)   | Read access to `bigquery-public-data.cms_medicare`; project `seis732-508701`; location US                                           | Creates dataset `seis732_project` if it doesn't exist. Creates or replaces the six `_snapshot` tables with new `load_date` values.                                                                                                       | Verification results (2a–2f): source `last_modified` and row counts, and the `load_date` window.                                                |
+| 2. Build staging and Curated                              | [03_curate.sql](../sql/03_curate.sql): run as one script          | The six Raw snapshot tables                                                                                                         | Replaces `union_charges_stg`, `hospital_stg`, `rejected_rows`, `hospital_dim`, `drg_dim`, and `inpatient_charges_fact`, then loads them in order. Everything overwrites, so a rerun gives the same result when using the same Raw input. | The row counts per object (staging, rejects, dimensions, fact).                                                                                 |
+| 3. Run the acceptance checks                              | [04_acceptance.sql](../sql/04_acceptance.sql)                     | The Curated objects from step 2, the Raw snapshots, and read access to the public source (for Check 1)                              | These are read-only and change no objects.                                                                                                                                                                                               | The results of each check (recorded in Section 3)                                                                                               |
+| 4. Create Serving                                         | [05_serving.sql](../sql/05_serving.sql): section 1                | The Curated objects from step 2.                                                                                                    | Creates or replaces the `inpatient_charges_totals_and_ratios` Serving view.                                                                                                                                                              | Build check results from [05_serving.sql](../sql/05_serving.sql): section 2                                                                     |
+| 5. Run the Serving checks                                 | [06_serving_check.sql](../sql/06_serving_check.sql): sections 1-4 | The Serving view from step 4, `union_charges_stg` and `hospital_dim` (section 2), and `inpatient_charges_2011_snapshot` (section 3) | Read-only; changes no objects.                                                                                                                                                                                                           | Results of the C3 comparison (Section 8), the state mismatch count (Section 5), the number check (Section 6), and the C5 comparison (Section 8) |
 
 - The `03_curate.sql` code is designed to run as a single script because it uses temporary tables and a loop over the years (2011 to 2015, in order).
 - Before rerunning, copy the Curated tables if the earlier result is needed for comparison; `07_change_test.sql` section 1 does this.
@@ -287,17 +288,22 @@ replaces the same Curated tables as `03_curate.sql`, so it should only run insid
 
 ## Main limitation of this P2 path
 - Type and ownership are `Unknown` for the 407 inferred hospitals, so the supporting question can't use them.
-- I measured their share of volume, but I didn't compare their charge-to-payment ratios with those of the lookup
-  hospitals, so I'm not certain whether excluding them would change any rankings.
+- ~~I measured their share of volume, but I didn't compare their charge-to-payment ratios with those of the lookup
+  hospitals, so I'm not certain whether excluding them would change any rankings.~~
+  - Measured in P3, Section 8 C5
 - The hospital attributes that exist also come from a lookup with an unknown as-of date, so they may not be accurate for
   the charges for any given year.
 
 ## Next P3 step
-- I will build the Serving view `inpatient_charges_totals_and_ratios` (a regular view, not materialized).
-- It will serve the hospital and state ratio of sums, never-billed hospitals removed, and cross-year views restricted
-  to codes present in every selected year.
-- I'll test it for one state, one DRG code, and one year against an independent recalculation from Raw.
-- Then I'll complete the same-input rerun and changed-input demonstrations and the history verification for DRG 065.
+- ~~I will build the Serving view `inpatient_charges_totals_and_ratios` (a regular view, not materialized).~~
+- ~~It will serve the hospital and state ratio of sums, never-billed hospitals removed, and cross-year views restricted
+  to codes present in every selected year.~~
+- ~~I'll test it for one state, one DRG code, and one year against an independent recalculation from Raw.~~
+- ~~Then I'll complete the same-input rerun and changed-input demonstrations and the history verification for DRG 065.~~
+- P2 plan, completed in Sections 5-7.
+- The cross-year rule was replaced by single-year rows (Section 5), and the DRG 065 history check was not done because
+  P3 did not require it.
+- The DRG versions were already checked in P2 (Section 3).
 
 ## Model or explanation updates
 - For DRG, I decided to change how `drg_dim` stores the label text without its code prefix, in a column named `drg_label`.
@@ -306,36 +312,6 @@ replaces the same Curated tables as `03_curate.sql`, so it should only run insid
 - For Hospital, the `hospital_key` stays as P1 originally planned.
   - It is a deterministic FARM_FINGERPRINT hash of `provider_id_std`.
 - The grain, the dimensions, and the key decisions are otherwise unchanged from P1. I didn't regenerate `model.png`.
-
-## AI and tool assistance
-- I used AI throughout P2 and treated its output as leads to check, not evidence. I remain responsible for the code,
-  the decisions, and the claims I have made.
-- What I used it for:
-  - Outlining the P2 tasks (and drafting this AI usage note).
-  - Reviewing my SQL code before I ran it.
-  - Suggesting `FARM_FINGERPRINT` for deterministic surrogate keys.
-  - Helping with the MERGE pattern for the Type 2 DRG dimension and the version overlap check.
-  - Reviewing my wording.
-- What was my own work:
-  - Running every query.
-  - Choosing the checks and the Advanced case.
-  - Deciding to load the DRG versions year by year.
-  - Verifying the numbers.
-- How I verified:
-  - I ran all SQL in BigQuery.
-  - I compared counts with my P1 profile and with the source, recalculated the totals independently from Raw, matched
-    the inferred hospital counts to my P1 numbers, and confirmed the billed and never-billed hospital split with its own query.
-- Where AI output needed correcting or I did not follow it:
-  - Its review caught errors in my drafts before I ran them: the fact `MERGE` pointed at the wrong table, the hospital
-    selection took the lowest-ranked candidate, the lookup columns were misnamed, the fact build did not exclude rejected
-    rows, and `load_date` was typed `DATETIME` against a `TIMESTAMP` source.
-  - I fixed each. A separate `FLOAT` type error (GoogleSQL requires `FLOAT64`) failed my first run.
-  - It suggested a one-shot load of the DRG dimension. I chose year-by-year merges so a new year can be added later.
-  - It first recommended dropping the hospital surrogate key, then recommended keeping it. I kept it, to match my P1
-    model.
-  - It suggested a numeric tolerance for the totals comparison. I used exact equality, and the observed differences were 0.
-  - It suggested a shorter positive key range for the hashed keys. I kept the full hash since it was much simpler to
-    implement, and the cosmetic change wasn’t needed.
 
 # 5. Serving output
 
@@ -613,7 +589,7 @@ Code: [07_change_test.sql](../sql/07_change_test.sql), [03_curate_test.sql](../s
 ## C4: Recovery after the test update
 
 - Risk:
-  - I believe that a change for testing could leave my production Curated/Served tables left altered in a non-obvious way,
+  - I believe that a change for testing could leave my production Curated/Serving tables altered in a non-obvious way,
     which would cause later reruns to create results that do not match the original source data.
 - Check:
   - To mitigate this, I added checks to verify against the source copies I had made before testing.
@@ -627,4 +603,83 @@ Code: [07_change_test.sql](../sql/07_change_test.sql), [03_curate_test.sql](../s
 
 ## C5: Effect of the inferred hospitals on comparisons
 
-TODO
+- The uncertainty:
+  - The 407 inferred hospitals (`lookup_source = 'charges'`) have type and ownership `Unknown`, and my P2 left it
+    unmeasured whether they behave differently or whether excluding them would change any rankings.
+- Check:
+  - [06_serving_check.sql](../sql/06_serving_check.sql), section 4 (4a compares the two groups and 4b recomputes the
+    lookup hospitals' benchmark using only lookup peers)
+- Expected:
+  - If inferred hospitals behave like typical hospitals, their median `ratio_vs_peers` is close to the lookup median,
+    and excluding them changes few lookup comparisons.
+- Result:
+
+|                         | Inferred | Lookup  |
+|-------------------------|----------|---------|
+| Rows with peers         | 33,201   | 837,960 |
+| Median `ratio_vs_peers` | 0.973    | 0.951   |
+| Above peers             | 46.3%    | 44.0%   |
+| ≥ 1.5x peers            | 14.4%    | 9.9%    |
+| ≤ 0.67x peers           | 21.4%    | 16.5%   |
+
+| If inferred hospitals were excluded (837,960 lookup rows with peers) | Rows    | Share  |
+|----------------------------------------------------------------------|---------|--------|
+| Have at least one inferred peer                                      | 550,829 | 65.7%  |
+| Flip above/below peers                                               | 4,564   | 0.54%  |
+| Change by more than 10%                                              | 1,181   | 0.14%  |
+| Enter or leave the 1.5x list                                         | 2,077   | 0.25%  |
+| Enter or leave the 0.67x list                                        | 2,803   | 0.33%  |
+| Lose all peers                                                       | 49      | 0.006% |
+
+  - Totals reconcile with C3 (871,161 rows with peers).
+  - Most flips are borderline rows near 1.0 (more flips than >10% changes).
+- Recommended treatment:
+  - Keep the inferred hospitals. They are not biased in one direction, and excluding them changes < 1% of lookup
+    comparisons while dropping 33,201 inferred-hospital comparisons from the product.
+  - They appear more often at both extremes, so analysts reviewing any "much higher/lower" lists should check the
+    `lookup_source`, as this column lets them filter these hospitals out.
+- Limits:
+  - Does not show the inferred hospitals' names/states are correct beyond the 0 state mismatches (Section 5).
+  - The wider spread may come from their smaller volumes (P2: ~770 vs ~2,090 discharges per hospital in 2011). This was
+    not tested.
+  - The median uses `APPROX_QUANTILES`, so it is approximate.
+
+# AI and tool assistance
+- I used AI throughout P2 and treated its output as leads to check, not evidence. I remain responsible for the code,
+  the decisions, and the claims I have made.
+- What I used it for:
+  - Outlining the P2 tasks (and drafting this AI usage note).
+  - Reviewing my SQL code before I ran it.
+  - Suggesting `FARM_FINGERPRINT` for deterministic surrogate keys.
+  - Helping with the MERGE pattern for the Type 2 DRG dimension and the version overlap check.
+  - Reviewing my wording.
+- What was my own work:
+  - Running every query.
+  - Choosing the checks and the Advanced case.
+  - Deciding to load the DRG versions year by year.
+  - Verifying the numbers.
+- How I verified:
+  - I ran all SQL in BigQuery.
+  - I compared counts with my P1 profile and with the source, recalculated the totals independently from Raw, matched
+    the inferred hospital counts to my P1 numbers, and confirmed the billed and never-billed hospital split with its own query.
+- Where AI output needed correcting or I did not follow it:
+  - Its review caught errors in my drafts before I ran them: the fact `MERGE` pointed at the wrong table, the hospital
+    selection took the lowest-ranked candidate, the lookup columns were misnamed, the fact build did not exclude rejected
+    rows, and `load_date` was typed `DATETIME` against a `TIMESTAMP` source.
+  - I fixed each. A separate `FLOAT` type error (GoogleSQL requires `FLOAT64`) failed my first run.
+  - It suggested a one-shot load of the DRG dimension. I chose year-by-year merges so a new year can be added later.
+  - It first recommended dropping the hospital surrogate key, then recommended keeping it. I kept it, to match my P1
+    model.
+  - It suggested a numeric tolerance for the totals comparison. I used exact equality, and the observed differences were 0.
+  - It suggested a shorter positive key range for the hashed keys. I kept the full hash since it was much simpler to
+    implement, and the cosmetic change wasn’t needed.
+
+## P3 Addendum
+
+- For P3 I used AI the same manner as I did in P2:
+  - Design discussion (benchmark choice, grain, help shaping queries to accomplish what I wanted)
+    - Particularly the queries for C5 Advanced where it helped me formulate the comparison metrics, especially the
+      `APPROX_QUANTILES` function and adjacent math calculations.
+  - SQL review to check my logic for errors.
+  - Advice with outline structure and wording review.
+- All queries were run and verified by me.

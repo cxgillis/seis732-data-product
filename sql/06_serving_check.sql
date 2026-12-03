@@ -117,3 +117,51 @@ SELECT year, provider_id_std, drg_code, hospitals_in_state, peer_ratio_direct, p
  WHERE provider_id_std = '240080';
 -- year	provider_id_std	drg_code	hospitals_in_state	peer_ratio_direct	peer_ratio	ratio_vs_peers
 -- 2011	240080	292	47	3.0896367208043256	3.0896367208043256	0.9544009041617163
+
+-- ----------------------------------------------------------------------------------------------------
+-- 4. Advanced C5: Effect of the inferred hospitals (lookup_source = 'charges') on comparisons
+--    P2 didn't measure this: do inferred hospitals charge differently, and would excluding them
+--    change the lookup hospitals' comparisons?
+-- ----------------------------------------------------------------------------------------------------
+
+-- 4a. Do inferred hospitals compare to their peers differently from lookup hospitals?
+SELECT lookup_source
+     , COUNT(*) AS rows_all
+     , COUNT(ratio_vs_peers) AS rows_with_peers
+     , APPROX_QUANTILES(ratio_vs_peers, 2 IGNORE NULLS)[OFFSET(1)] AS median_vs_peers
+     , ROUND(COUNTIF(ratio_vs_peers > 1) / COUNT(ratio_vs_peers), 3) AS share_above_peers
+     , ROUND(COUNTIF(ratio_vs_peers >= 1.5) / COUNT(ratio_vs_peers), 3) AS share_much_higher
+     , ROUND(COUNTIF(ratio_vs_peers <= 1/1.5) / COUNT(ratio_vs_peers), 3) AS share_much_lower
+  FROM `seis732-508701.seis732_project.inpatient_charges_totals_and_ratios`
+GROUP BY lookup_source ORDER BY lookup_source;
+-- lookup_source	rows_all	rows_with_peers	median_vs_peers	share_above_peers	share_much_higher	share_much_lower
+-- charges	33243	33201	0.97266505214395849	0.463	0.144	0.214
+-- lookup	845701	837960	0.95098018725284372	0.44	0.099	0.165
+
+-- 4b. If inferred hospitals were excluded, how would the lookup hospitals' comparisons change?
+WITH v AS (
+    SELECT *
+         , SUM(IF(lookup_source = 'lookup', total_covered_charges, 0)) OVER st AS lk_charges
+         , SUM(IF(lookup_source = 'lookup', total_medicare_payments, 0)) OVER st AS lk_payments
+         , COUNTIF(lookup_source = 'lookup') OVER st AS lk_hospitals
+      FROM `seis732-508701.seis732_project.inpatient_charges_totals_and_ratios`
+    WINDOW st AS (PARTITION BY state, drg_code, `year`)
+),
+w AS (
+    SELECT *
+         , SAFE_DIVIDE(charge_to_payment_ratio,
+                       SAFE_DIVIDE(lk_charges - total_covered_charges, lk_payments - total_medicare_payments))
+           AS ratio_vs_lookup_peers
+      FROM v
+     WHERE lookup_source = 'lookup' AND peer_ratio IS NOT NULL
+)
+SELECT COUNT(*) AS lookup_rows_with_peers
+     , COUNTIF(lk_hospitals < hospitals_in_state) AS rows_with_inferred_peers
+     , COUNTIF(ratio_vs_lookup_peers IS NULL) AS lose_all_peers
+     , COUNTIF((ratio_vs_peers > 1) != (ratio_vs_lookup_peers > 1)) AS direction_flips
+     , COUNTIF(ABS(SAFE_DIVIDE(ratio_vs_lookup_peers, ratio_vs_peers) - 1) > 0.10) AS diff_over_10pct
+     , COUNTIF((ratio_vs_peers >= 1.5) != (ratio_vs_lookup_peers >= 1.5)) AS much_higher_changes
+     , COUNTIF((ratio_vs_peers <= 1/1.5) != (ratio_vs_lookup_peers <= 1/1.5)) AS much_lower_changes
+  FROM w;
+-- lookup_rows_with_peers	rows_with_inferred_peers	lose_all_peers	direction_flips	diff_over_10pct	much_higher_changes	much_lower_changes
+-- 837960	550829	49	4564	1181	2077	2803
