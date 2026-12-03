@@ -17,8 +17,12 @@ or what an employer plan would pay.
 - [Plan write-up](docs/p1-plan.md)
 - [Source Profile SQL](sql/01_source_profile.sql)
 
-## P2 files
+## P2-P3 files
 - [Build write-up](docs/p2-build.md)
 - [Ingest SQL](sql/02_ingest.sql)
 - [Curate SQL](sql/03_curate.sql)
 - [Acceptance SQL](sql/04_acceptance.sql)
+- [Serving SQL](sql/05_serving.sql)
+- [Serving Check SQL](sql/06_serving_check.sql)
+- [Change Test SQL](sql/07_change_test.sql)
+- [Curate Test SQL](sql/03_curate_test.sql)

@@ -1,8 +1,15 @@
-# P2 Build: Working Ingestion, Curation & Acceptance Checks
+# P2–P3 Build: Ingestion, Curation, Serving, Reliability & Lineage
 
 Audience and question: see [p1-plan.md](p1-plan.md)  
 Model: [model.png](model.png)  
-Code: [02_ingest.sql](../sql/02_ingest.sql), [03_curate.sql](../sql/03_curate.sql), [04_acceptance.sql](../sql/04_acceptance.sql)
+Code:
+- [02_ingest.sql](../sql/02_ingest.sql)
+- [03_curate.sql](../sql/03_curate.sql)
+- [04_acceptance.sql](../sql/04_acceptance.sql)
+- [05_serving.sql](../sql/05_serving.sql)
+- [06_serving_check.sql](../sql/06_serving_check.sql)
+- [07_change_test.sql](../sql/07_change_test.sql)
+- [03_curate_test.sql](../sql/03_curate_test.sql)
 
 # 1. Establish the input and run ingestion
 
@@ -244,22 +251,39 @@ Code: [04_acceptance.sql](../sql/04_acceptance.sql)
 
 Run in the listed order. Each step reads the objects created by the step before.
 
-| Step                                                      | Code                                                            | Must already exist                                                                                     | Effect                                                                                                                                                                                                                                   | Result to save before the next step                                                              |
-|-----------------------------------------------------------|-----------------------------------------------------------------|--------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|
-| 1. Create the dataset and Raw snapshots, then verify them | [02_ingest.sql](../sql/02_ingest.sql): sections 1 and 2 (2a–2f) | Read access to `bigquery-public-data.cms_medicare`; project `seis732-508701`; location US              | Creates dataset `seis732_project` if it doesn't exist. Creates or replaces the six `_snapshot` tables with new `load_date` values.                                                                                                       | Verification results (2a–2f): source `last_modified` and row counts, and the `load_date` window. |
-| 2. Build staging and Curated                              | [03_curate.sql](../sql/03_curate.sql): run as one script        | The six Raw snapshot tables                                                                            | Replaces `union_charges_stg`, `hospital_stg`, `rejected_rows`, `hospital_dim`, `drg_dim`, and `inpatient_charges_fact`, then loads them in order. Everything overwrites, so a rerun gives the same result when using the same Raw input. | The row counts per object (staging, rejects, dimensions, fact).                                  |
-| 3. Run the acceptance checks                              | [04_acceptance.sql](../sql/04_acceptance.sql)                   | The Curated objects from step 2, the Raw snapshots, and read access to the public source (for Check 1) | These are read-only and change no objects.                                                                                                                                                                                               | The results of each check (recorded in Section 3)                                                |
-| 4. Create Serving                                         | [05_serving.sql](../sql/05_serving.sql): section 1| The Curated objects from step 2.| Creates or replaces the `inpatient_charges_totals_and_ratios` Serving view.| Build check results from [05_serving.sql](../sql/05_serving.sql): section 2|
+| Step                                                      | Code                                                              | Must already exist                                                                                                                  | Effect                                                                                                                                                                                                                                   | Result to save before the next step                                                                              |
+|-----------------------------------------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------|
+| 1. Create the dataset and Raw snapshots, then verify them | [02_ingest.sql](../sql/02_ingest.sql): sections 1 and 2 (2a–2f)   | Read access to `bigquery-public-data.cms_medicare`; project `seis732-508701`; location US                                           | Creates dataset `seis732_project` if it doesn't exist. Creates or replaces the six `_snapshot` tables with new `load_date` values.                                                                                                       | Verification results (2a–2f): source `last_modified` and row counts, and the `load_date` window.                 |
+| 2. Build staging and Curated                              | [03_curate.sql](../sql/03_curate.sql): run as one script          | The six Raw snapshot tables                                                                                                         | Replaces `union_charges_stg`, `hospital_stg`, `rejected_rows`, `hospital_dim`, `drg_dim`, and `inpatient_charges_fact`, then loads them in order. Everything overwrites, so a rerun gives the same result when using the same Raw input. | The row counts per object (staging, rejects, dimensions, fact).                                                  |
+| 3. Run the acceptance checks                              | [04_acceptance.sql](../sql/04_acceptance.sql)                     | The Curated objects from step 2, the Raw snapshots, and read access to the public source (for Check 1)                              | These are read-only and change no objects.                                                                                                                                                                                               | The results of each check (recorded in Section 3)                                                                |
+| 4. Create Serving                                         | [05_serving.sql](../sql/05_serving.sql): section 1                | The Curated objects from step 2.                                                                                                    | Creates or replaces the `inpatient_charges_totals_and_ratios` Serving view.                                                                                                                                                              | Build check results from [05_serving.sql](../sql/05_serving.sql): section 2                                      |
+| 5. Run the Serving checks                                 | [06_serving_check.sql](../sql/06_serving_check.sql): sections 1-3 | The Serving view from step 4, `union_charges_stg` and `hospital_dim` (section 2), and `inpatient_charges_2011_snapshot` (section 3) | Read-only; changes no objects.                                                                                                                                                                                                           | Results of the C3 comparison (Section 8), the state mismatch count (Section 5), and the number check (Section 6) |
 
 - The `03_curate.sql` code is designed to run as a single script because it uses temporary tables and a loop over the years (2011 to 2015, in order).
-- Before rerunning, copy the Curated tables if the earlier result is needed for comparison.
+- Before rerunning, copy the Curated tables if the earlier result is needed for comparison; `07_change_test.sql` section 1 does this.
 - The `load_date` changes on every run and should be excluded from comparisons, and the surrogate keys are deterministic, so the same input produces the same keys.
 - For the run instructions checked against the build I performed, I ran the steps in the order directed above:
     - First 02_ingest.sql on 2026-11-10
     - Then 03_curate.sql on 2026-11-17
     - Finally, 04_acceptance.sql on 2026-11-17
     - The table matches what I ran, and the counts in Sections 2 and 3 come from that final run.
+- Here are the P3 runs, in the same order:
+  - `05_serving.sql` (view and build checks) on 2026-12-01
+  - `06_serving_check.sql` on 2026-12-01 and 2026-12-02
+  - Same-input rerun of steps 1, 2, 4 on 2026-12-02 (6:54-7:08 PM CST), then the change test and restore (8:47 and 9:19 PM)
+  - The counts in Sections 5-8 come from these runs.
 
+### Test-only steps (not part of the normal run)
+
+These were run once as part of P3 to show the pipeline is reproducible and to trace a change. The `03_curate_test.sql` file
+replaces the same Curated tables as `03_curate.sql`, so it should only run inside this test sequence and end with the restore.
+
+| Step                | Code                                                                                        | Must already exist                     | Effect                                                                                                                  | Result to save                                                |
+|---------------------|---------------------------------------------------------------------------------------------|----------------------------------------|-------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------|
+| 1. Save baselines   | [07_change_test.sql](../sql/07_change_test.sql): section 1                                  | Curated and Serving from steps 2 and 4 | Creates `charges_fact_baseline`, `hospital_dim_baseline`, `drg_dim_baseline`, `serving_baseline`                        | None                                                          |
+| 2. Same-input rerun | Steps 1, 2, 4 above, then `07_change_test.sql` sections 2-4                                 | Baselines from 1                      | Rebuilds Raw, Curated, Serving; compares with the baselines                                                             | Source check, new `load_date`, comparison counts (Section 7a) |
+| 3. Change test      | `07_change_test.sql` section 5a-5g, [03_curate_test.sql](../sql/03_curate_test.sql), step 4 | Baselines from 1                      | Creates `inpatient_charges_2011_snapshot_test`, updates one value, rebuilds Curated from the copy and refreshes Serving | Before/after values and changed-row counts (Section 7b)       |
+| 4. Restore          | `07_change_test.sql` section 5h, `03_curate_test.sql`, step 4                               | The changed test copy                  | Restores the value and rebuilds; Curated and Serving match the baselines again                                          | Restore comparison counts (Section 7b)                        |
 
 ## Main limitation of this P2 path
 - Type and ownership are `Unknown` for the 407 inferred hospitals, so the supporting question can't use them.
@@ -336,13 +360,13 @@ Code: [05_serving.sql](../sql/05_serving.sql)
 
 ## What one Serving row represents
 
-- One row represents: one year × hospital × DRG code
+- One row represents: one year * hospital * DRG code
   - i.e. One type of stay in one hospital in one year, compared to other hospitals in the same state 
 - Serving has the same grain as `inpatient_charges_fact`, so the row count matches at 878,944.
 - Never-billed hospitals do not appear, because the view starts from the fact.
 - Grain choice: single-year rows
   - Analysts combine years by summing the hospital totals, not the ratios.
-  - I considered one row per hospital × DRG with a set of columns for each year, but did not build it because it would
+  - I considered one row per hospital * DRG with a set of columns for each year, but did not build it because it would
     create repeated columns, hard-code the five years, and force one label on DRG codes whose label changed.
   - Instead, I added `years_billed` and `years_above_peers` to give the same consistency signal on the single-year rows.
 
@@ -353,7 +377,7 @@ The view returns 25 columns, in the order listed below. The state benchmark is c
 
 | Group                      | Column                    | Meaning                                                                               | Curated field or rule definition                                                    |
 |----------------------------|---------------------------|---------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
-| Identifiers and attributes | `year`                    | Data year (2011–2015)                                                                 | `inpatient_charges_fact.year`                                                       |
+| Identifiers and attributes | `year`                    | Data year (2011-2015)                                                                 | `inpatient_charges_fact.year`                                                       |
 |                            | `provider_id_std`         | Six-character CMS hospital ID                                                         | `hospital_dim.provider_id_std` (via `hospital_key` lookup)                          |
 |                            | `hospital_name`           | Hospital name                                                                         | `hospital_dim.hospital_name`                                                        |
 |                            | `city`                    | Hospital city                                                                         | `hospital_dim.city`                                                                 |
@@ -365,8 +389,8 @@ The view returns 25 columns, in the order listed below. The state benchmark is c
 |                            | `drg_label`               | DRG label in effect that year                                                         | `drg_dim.drg_label` (associated with DRG version)                                   |
 | Hospital measures          | `total_discharges`        | Total number of stays                                                                 | `fact.total_discharges`                                                             |
 |                            | `average_covered_charges` | Average billed per stay, in dollars                                                   | `fact.average_covered_charges`                                                      |
-|                            | `total_covered_charges`   | Total billed                                                                          | `fact.total_covered_charges` (discharges × average)                                 |
-|                            | `total_medicare_payments` | Total Medicare paid                                                                   | `fact.total_medicare_payments` (discharges × average)                               |
+|                            | `total_covered_charges`   | Total billed                                                                          | `fact.total_covered_charges` (discharges * average)                                 |
+|                            | `total_medicare_payments` | Total Medicare paid                                                                   | `fact.total_medicare_payments` (discharges * average)                               |
 |                            | `charge_to_payment_ratio` | Dollars billed per dollar Medicare paid                                               | `SAFE_DIVIDE(total_covered_charges, total_medicare_payments)`                       |
 | State benchmark            | `hospitals_in_state`      | Hospitals billing this DRG in this state and year                                     | `COUNT(*)` over the state window                                                    |
 |                            | `state_covered_charges`   | State total billed (repeats on each row; don't SUM across rows)                       | `SUM(total_covered_charges)` over the state window                                  |
@@ -431,7 +455,7 @@ Code: [06_serving_check.sql](../sql/06_serving_check.sql), section 3
 
 - The check query uses only the Raw `inpatient_charges_2011_snapshot`, and does not rely on Curated or Serving.
 - It applies the same transformation logic used to build Curated: padding (`LPAD`), the DRG split (`SUBSTR`), the
-  totals (discharges × averages), and groups by the charge row's own `provider_state` (Valid as I demonstrated in Section
+  totals (discharges * averages), and groups by the charge row's own `provider_state` (Valid as I demonstrated in Section
   5 -> 0 mismatches with hospital_dim's state).
 - As another independent check, to get the peers I summed the other 46 hospitals' rows directly, rather than copying
   the view's method of using the state total minus the specific hospital.
@@ -465,4 +489,142 @@ Code: [06_serving_check.sql](../sql/06_serving_check.sql), section 3
   - `charge_to_payment_ratio` = `fact.total_covered_charges` ÷ `fact.total_medicare_payments`
   - `peer_ratio` = (state `SUM(total_covered_charges)` − hospital's) ÷ (state `SUM(total_medicare_payments)` − hospital's),
     over the same `state` (from `hospital_dim`), `drg_code` (from `drg_dim`), and `year`
-  - `fact.total_covered_charges` = Raw `total_discharges` × `average_covered_charges` (traced from source in the Section 2 field trace)
+  - `fact.total_covered_charges` = Raw `total_discharges` * `average_covered_charges` (traced from source in the Section 2 field trace)
+
+# 7. Rerun and change test
+
+Code: [07_change_test.sql](../sql/07_change_test.sql), [03_curate_test.sql](../sql/03_curate_test.sql)
+
+## 7a. Same-input rerun
+
+- Baseline: copies of `inpatient_charges_fact`, `hospital_dim`, `drg_dim`, and the Serving view saved before the
+  rerun (`07_change_test.sql` section 1).
+- Same input confirmed (`07_change_test.sql` section 2): source `last_modified` and row counts unchanged from Section 1.
+- Steps rerun (`07_change_test.sql` section 3), in run order:
+
+| Step                       | Run time (CST)        |
+|----------------------------|-----------------------|
+| `02_ingest.sql`            | 2026-12-02 6:54:05 PM |
+| `03_curate.sql`            | 2026-12-02 7:00:40 PM |
+| `05_serving.sql` section 1 | 2026-12-02 7:08:35 PM |
+
+- Proof the rerun happened: new `load_date` 2026-12-03 00:54:06-00:54:19 UTC; Raw row counts unchanged.
+
+| Object                   | Current not in baseline | Baseline not in current | Rows              |
+|--------------------------|-------------------------|-------------------------|-------------------|
+| `inpatient_charges_fact` | 0                       | 0                       | -                 |
+| `hospital_dim`           | 0                       | 0                       | -                 |
+| `drg_dim`                | 0                       | 0                       | -                 |
+| Serving view             | 0                       | 0                       | 878,944 / 878,944 |
+
+- Excluded from the comparison:
+  - Nothing for Curated or Serving, since neither carries `load_date`.
+- Conclusion:
+  - Running with the same input reproduced Curated and Serving exactly.
+  - The exact matching fact and dimension tables also show the `FARM_FINGERPRINT` keys are deterministic, as claimed in P2.
+
+## 7b. Change one number and trace it
+
+- Test input: `inpatient_charges_2011_snapshot_test`, a copy of the 2011 Raw snapshot (163,065 rows).
+- Pointing the pipeline at it: `03_curate_test.sql` is identical to `03_curate.sql` except one `FROM` line (line 60 in `03_curate.sql`).
+  - I created a copy instead of editing `03_curate.sql` to ensure the production script never accidentally uses the test data.
+- Number changed: `average_covered_charges` for 240080 / DRG 292 / 2011, 26,583 → 36,583 (one row, `UPDATE` modified 1 row).
+  - I used this row as it was the example used in the Section 6 number check, so the trace connects to that.
+- Steps rerun: `03_curate_test.sql`, `05_serving.sql` section 1 (Ran at 8:47 PM).
+- Predicted before running (`07_change_test.sql` section 5d), observed after:
+
+| Layer         | Field                                         | Before      | Predicted | Observed      |
+|---------------|-----------------------------------------------|-------------|-----------|---------------|
+| Raw test copy | `average_covered_charges`                     | 26,583      | 36,583    | 36,583        |
+| Curated fact  | `total_covered_charges`                       | 1,515,231   | 2,085,231 | 2,085,231     |
+| Curated fact  | `total_discharges`, `total_medicare_payments` | 57, 513,855 | unchanged | unchanged     |
+| Curated dims  | all rows                                      | -           | unchanged | 0 differences |
+| Serving       | `charge_to_payment_ratio`                     | 2.9488      | 4.0580    | 4.0580        |
+| Serving       | `peer_ratio`                                  | 3.0896      | unchanged | 3.0896        |
+| Serving       | `ratio_vs_peers`                              | 0.9544      | 1.3134    | 1.3134        |
+| Serving       | `state_ratio`                                 | 3.0856      | 3.1172    | 3.1172        |
+| Serving       | `years_above_peers`                           | 4           | 5         | 5             |
+
+- The chain of effect: 1 changed fact row became 51 changed Serving rows:
+  - 1 row: 240080 / 292 / 2011 itself
+  - 46 rows: the other MN / 292 / 2011 hospitals, whose peers include 240080
+  - 4 rows: 240080 / 292 in 2012-2015, because `years_above_peers` repeats on every row of that hospital * DRG
+  - As none of the other 46 hospitals had their `ratio_vs_peers` cross 1.0, their `years_above_peers` didn't change
+    and none of their other-year rows changed.
+  - Thus total Serving rows changed = 51, the minimum predicted.
+- Restore: `UPDATE` back to 26,583 (1 row), reran `03_curate_test.sql` and `05_serving.sql` section 1  (Ran at 9:19 PM).
+
+| Object                                         | Current not in baseline | Baseline not in current |
+|------------------------------------------------|-------------------------|-------------------------|
+| `inpatient_charges_fact`                       | 0                       | 0                       |
+| `hospital_dim`                                 | 0                       | 0                       |
+| `drg_dim`                                      | 0                       | 0                       |
+| Serving view (878,944 rows both)               | 0                       | 0                       |
+| Test copy vs `inpatient_charges_2011_snapshot` | 0                       | 0                       |
+
+- Final state:
+  - Curated was rebuilt by `03_curate_test.sql` from the copy that I proved was identical to the snapshot, so it now
+    is the same as the baseline.
+  - The next normal pipeline run will read the snapshot directly.
+  - The `_test` table was kept, in case I needed to revisit it for evidence or questions.
+
+# 8. Advanced investigations
+
+## C3: Benchmark including vs excluding the hospital itself
+
+- Alternative:
+  - I compared to all hospitals in the state (`ratio_vs_state`) vs the other hospitals only (`ratio_vs_peers`).
+- Check: [06_serving_check.sql](../sql/06_serving_check.sql), section 1
+- Expected:
+  - The state_ratio = s * hospital_ratio + (1 − s) * peer_ratio.
+  - So including the hospital should never reverse direction of the ratio, but instead only pull it toward 1.0, or more
+    as the payment share of that hospital grows.
+- Result (871,161 rows with peers):
+
+| Payment share | Rows    | Differ > 10%   | Lost from a 1.5x "much" list |
+|---------------|---------|----------------|------------------------------|
+| < 10%         | 785,886 | 628 (0.1%)     | 7,835 (1.0%)                 |
+| 10-50%        | 79,297  | 11,314 (14.3%) | 6,911 (8.7%)                 |
+| ≥ 50%         | 5,978   | 3,917 (65.5%)  | 1,586 (26.5%)                |
+
+| Hospitals in state | Rows    | Differ > 10%  | Lost from a 1.5x "much" list |
+|--------------------|---------|---------------|------------------------------|
+| 2                  | 8,564   | 5,014 (58.5%) | 2,155 (25.2%)                |
+| 3-5                | 28,421  | 6,981 (24.6%) | 3,291 (11.6%)                |
+| 6-20               | 149,859 | 3,570 (2.4%)  | 5,423 (3.6%)                 |
+| > 20               | 684,317 | 294 (0.04%)   | 5,463 (0.8%)                 |
+
+  - 0 sign flips in every bucket. Totals agree across both groupings (15,859 differ > 10%; 16,332 lost).
+  - In the low-share/large-state groups the "lost" count is mostly from the borderline rows near the threshold.
+- Decision and why it preserves meaning:
+  - The `ratio_vs_peers` is the main comparison.
+  - There was a small effect overall (~2% of rows) but concentrated in dominant hospitals and small states, where
+    including the hospital masks how far it differs.
+  - It also matches up with the main question specifying the comparison against "others in the same state".
+  - The `ratio_vs_state` is kept as additional context that was cheap to include.
+- Limit:
+  - In my demonstration above the 1.5x is only an example of "much", but I would expect analysts choose their own
+    thresholds of interest.
+- Also considered:
+  - As I stated above earlier, I had considered one row per hospital * DRG with a set of columns for each year, but did
+    not build it because it would create repeated columns, hard-code the five years, and force one label on DRG codes
+    whose label changed.
+
+## C4: Recovery after the test update
+
+- Risk:
+  - I believe that a change for testing could leave my production Curated/Served tables left altered in a non-obvious way,
+    which would cause later reruns to create results that do not match the original source data.
+- Check:
+  - To mitigate this, I added checks to verify against the source copies I had made before testing.
+  - `07_change_test.sql` section 5h, which compares the whole of Curated, Serving, and the input copy with the
+    baseline copies, and not just the changed row.
+- Result:
+  - 0 / 0 on all five comparisons; 878,944 Serving rows both sides
+- Treatment and limits:
+  - I made my test input isolated by a table copy and separate run scripts, so that `03_curate.sql` never pointed at test data.
+  - Since the baseline copies are only as good as the moment they were taken, I ensured to do that right before the rerun.
+
+## C5: Effect of the inferred hospitals on comparisons
+
+TODO
